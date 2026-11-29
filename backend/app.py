@@ -9,7 +9,6 @@ from pydantic import BaseModel
 from psycopg.rows import dict_row
 
 
-DATABASE_URL = os.environ.get("DATABASE_URL")
 CREATE_TABLE_SQL = """
 CREATE TABLE IF NOT EXISTS applications (
     id BIGSERIAL PRIMARY KEY,
@@ -30,9 +29,31 @@ class Stats(BaseModel):
 
 
 def connect():
-    if not DATABASE_URL:
-        raise RuntimeError("DATABASE_URL is not configured")
-    return psycopg.connect(DATABASE_URL, row_factory=dict_row)
+    database_url = os.environ.get("DATABASE_URL")
+    if database_url:
+        return psycopg.connect(conninfo=database_url, row_factory=dict_row)
+
+    environment_parameters = {
+        "host": "DB_HOST",
+        "port": "DB_PORT",
+        "dbname": "DB_NAME",
+        "user": "DB_USER",
+        "password": "DB_PASSWORD",
+    }
+    missing_variables = [
+        variable
+        for variable in environment_parameters.values()
+        if not os.environ.get(variable)
+    ]
+    if missing_variables:
+        missing = ", ".join(missing_variables)
+        raise RuntimeError(f"Database connection is not configured: missing {missing}")
+
+    connection_parameters = {
+        parameter: os.environ[variable]
+        for parameter, variable in environment_parameters.items()
+    }
+    return psycopg.connect(**connection_parameters, row_factory=dict_row)
 
 
 async def initialize_database() -> None:
