@@ -14,19 +14,23 @@ RUN python -m venv /opt/venv \
 
 FROM python:3.12-slim AS runtime
 
+ARG APP_UID=10001
+ARG APP_GID=10001
+
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PATH="/opt/venv/bin:$PATH"
 
 WORKDIR /app
 
-RUN addgroup --system app \
-    && adduser --system --ingroup app app
+RUN groupadd --gid "${APP_GID}" app \
+    && useradd --uid "${APP_UID}" --gid "${APP_GID}" --no-create-home \
+        --shell /usr/sbin/nologin app
 
 COPY --from=builder /opt/venv /opt/venv
-COPY --chown=app:app app.py .
+COPY --chown=${APP_UID}:${APP_GID} app.py .
 
-USER app
+USER ${APP_UID}:${APP_GID}
 EXPOSE 8000
 
 CMD ["uvicorn", "app:app", "--host", "0.0.0.0", "--port", "8000"]
