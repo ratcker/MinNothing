@@ -175,6 +175,7 @@ def test_metrics_and_bounded_labels(client, logs):
     assert registry.get_sample_value("http_requests_in_progress") == 0
 
 
+@pytest.mark.integration
 def test_concurrent_submissions(postgres, capsys):
     metric = "minnothing_applications_created_total"
     before = registry.get_sample_value(metric)
@@ -210,6 +211,7 @@ def test_concurrent_submissions(postgres, capsys):
         assert client.get("/api/stats").json() == {"total": 16}
 
 
+@pytest.mark.integration
 def test_lock_timeout_and_recovery(postgres):
     with TestClient(app) as client:
         with psycopg.connect(postgres) as conn:
@@ -222,6 +224,7 @@ def test_lock_timeout_and_recovery(postgres):
         assert client.post("/api/applications").status_code == 201
 
 
+@pytest.mark.integration
 def test_unavailable_at_start_recovers(postgres, monkeypatch):
     original = Database.check
 
