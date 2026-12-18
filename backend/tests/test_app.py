@@ -13,18 +13,28 @@ import pytest
 from fastapi.testclient import TestClient
 from prometheus_client.parser import text_string_to_metric_families
 from psycopg import sql
-from psycopg.conninfo import make_conninfo
+from psycopg.conninfo import conninfo_to_dict, make_conninfo
 
 from minnothing import database
 from minnothing.app import app
 from minnothing.database import Database
 from minnothing.observability import SafeFormatter, registry
 
+DB_FIELDS = {
+    "DB_HOST": "db.example",
+    "DB_PORT": "5432",
+    "DB_NAME": "minnothing",
+    "DB_USER": "test user",
+    "DB_PASSWORD": "fake-secret@:/ ' \\",
+}
+
 
 @pytest.fixture(autouse=True)
 def config(monkeypatch):
     # No test ever falls back to the application's database.
     monkeypatch.setenv("DATABASE_URL", "postgresql://localhost:1/unreachable")
+    for name in DB_FIELDS:
+        monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("DB_POOL_SIZE", "4")
     monkeypatch.setenv("LOG_LEVEL", "INFO")
     monkeypatch.setenv("LOG_FORMAT", "json")
@@ -77,6 +87,39 @@ def postgres(monkeypatch):
     ],
 )
 def test_bad_configuration(key, value, monkeypatch, capsys):
+    monkeypatch.setenv(key, value)
+    with pytest.raises(ValueError, match=key), TestClient(app):
+        pytest.fail("invalid settings accepted")
+    raw = capsys.readouterr()
+    assert "secret" not in raw.out + raw.err
+    assert json.loads(raw.out)["event"] == "configuration.invalid"
+
+
+@pytest.fixture
+def db_fields(monkeypatch):
+    for name, value in DB_FIELDS.items():
+        monkeypatch.setenv(name, value)
+
+
+def test_db_fields_fallback(db_fields, monkeypatch):
+    monkeypatch.delenv("DATABASE_URL")
+    params = conninfo_to_dict(Database().pool.conninfo)
+    assert params == {
+        "host": DB_FIELDS["DB_HOST"],
+        "port": DB_FIELDS["DB_PORT"],
+        "dbname": DB_FIELDS["DB_NAME"],
+        "user": DB_FIELDS["DB_USER"],
+        "password": DB_FIELDS["DB_PASSWORD"],
+    }
+
+
+def test_database_url_takes_precedence(db_fields):
+    assert conninfo_to_dict(Database().pool.conninfo)["host"] == "localhost"
+
+
+@pytest.mark.parametrize(("key", "value"), [("DB_USER", ""), ("DB_PORT", "65536"), ("DB_PORT", "secret")])
+def test_invalid_db_fields(db_fields, monkeypatch, capsys, key, value):
+    monkeypatch.delenv("DATABASE_URL")
     monkeypatch.setenv(key, value)
     with pytest.raises(ValueError, match=key), TestClient(app):
         pytest.fail("invalid settings accepted")

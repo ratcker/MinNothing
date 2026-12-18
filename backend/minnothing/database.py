@@ -4,7 +4,7 @@ import os
 from contextlib import asynccontextmanager
 
 import psycopg
-from psycopg.conninfo import conninfo_to_dict
+from psycopg.conninfo import conninfo_to_dict, make_conninfo
 from psycopg.rows import dict_row
 from psycopg_pool import AsyncConnectionPool
 
@@ -18,16 +18,42 @@ UNAVAILABLE = (
 PROBE_TIMEOUT = 1.5
 
 
-def pool_from_env():
+def connection_config():
     url = os.getenv("DATABASE_URL", "").strip()
+    if not url:
+        variables = {
+            "host": "DB_HOST",
+            "port": "DB_PORT",
+            "dbname": "DB_NAME",
+            "user": "DB_USER",
+            "password": "DB_PASSWORD",
+        }
+        params = {key: os.getenv(name, "") for key, name in variables.items()}
+        missing = [name for key, name in variables.items() if not params[key]]
+        if missing:
+            raise ValueError(f"Set DATABASE_URL or the missing fields: {', '.join(missing)}")
+        try:
+            if not 1 <= int(params["port"]) <= 65535:
+                raise ValueError
+        except ValueError:
+            raise ValueError("Invalid DB_PORT") from None
+        try:
+            return make_conninfo(**params), ""
+        except psycopg.Error:
+            raise ValueError("Invalid DB_* connection settings") from None
+
     try:
         params = conninfo_to_dict(url)
         port = int(params.get("port", "5432"))
         if not params.get("host") or not params.get("dbname") or not 1 <= port <= 65535:
             raise ValueError
     except (ValueError, psycopg.Error):
-        raise ValueError("Invalid or missing DATABASE_URL") from None
+        raise ValueError("Invalid DATABASE_URL") from None
+    return url, params.get("options", "")
 
+
+def pool_from_env():
+    conninfo, options = connection_config()
     try:
         size = int(os.getenv("DB_POOL_SIZE", "8"))
         if not 1 <= size <= 64:
@@ -35,9 +61,8 @@ def pool_from_env():
     except ValueError:
         raise ValueError("DB_POOL_SIZE must be between 1 and 64") from None
 
-    options = params.get("options", "")
     return AsyncConnectionPool(
-        url,
+        conninfo,
         open=False,
         min_size=0,
         max_size=size,
