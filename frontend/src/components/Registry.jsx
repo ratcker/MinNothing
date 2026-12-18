@@ -1,6 +1,61 @@
-import React from "react";
-import { formatDate, reference } from "./applications";
-import Icon from "./Icon";
+import React, { useEffect, useReducer, useState } from "react";
+import { readRegistry } from "../api.js";
+import { Icon, Modal } from "./ui";
+
+const formatter = new Intl.DateTimeFormat("ru-RU", { dateStyle: "short", timeStyle: "short" });
+const formatDate = value => formatter.format(new Date(value));
+const reference = id => "НИ-" + String(id).padStart(6, "0");
+
+export function useRegistry() {
+  const [history, setHistory] = useState({});
+  const [stats, setStats] = useState({});
+  const [loading, setLoading] = useState(true);
+  const [revision, refresh] = useReducer(value => value + 1, 0);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 12000);
+    let current = true;
+
+    // Keep each last successful result if only one endpoint is down.
+    async function load(path, update) {
+      try {
+        const data = await readRegistry(path, controller.signal);
+        if (current) update({ data, updated: new Date() });
+      } catch {
+        if (current) update(previous => ({ ...previous, error: true }));
+      }
+    }
+
+    setLoading(true);
+    Promise.all([load("applications", setHistory), load("stats", setStats)]).then(() => {
+      clearTimeout(timeout);
+      if (current) setLoading(false);
+    });
+    return () => {
+      current = false;
+      controller.abort();
+    };
+  }, [revision]);
+
+  return { history, stats, loading, refresh };
+}
+
+export function Receipt({ application, onClose }) {
+  const approved = application.status === "approved";
+  return (
+    <Modal title={approved ? "Заявление исполнено" : "Заявление подано"}
+      icon={approved ? "check" : "clock"} onClose={onClose}>
+      <p>{approved ? "Ничего предоставлено в полном объёме. Дополнительных действий не требуется." :
+        "Проверьте статус в разделе «Последние заявления»."}</p>
+      <dl className="receipt">
+        <div><dt>Услуга</dt><dd>Получение ничего</dd></div>
+        <div><dt>Номер заявления</dt><dd>{reference(application.id)}</dd></div>
+        <div><dt>Дата подачи</dt><dd>{formatDate(application.created_at)}</dd></div>
+      </dl>
+    </Modal>
+  );
+}
 
 const counts = new Intl.PluralRules("ru-RU");
 const forms = { one: "заявление", few: "заявления", many: "заявлений" };

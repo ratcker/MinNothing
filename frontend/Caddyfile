@@ -1,13 +1,44 @@
+(security_headers) {
+    header {
+        -Server
+        -Via
+        X-Content-Type-Options nosniff
+        Referrer-Policy no-referrer
+        Content-Security-Policy "default-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
+    }
+}
+
 :80 {
     encode gzip zstd
+    import security_headers
+
+    @internal path /metrics /live /ready /openapi.json /docs /redoc
+    handle @internal {
+        respond 404
+    }
 
     handle /api/* {
-        reverse_proxy {$BACKEND_UPSTREAM:backend:8000}
+        reverse_proxy {$BACKEND_UPSTREAM:backend:8000} {
+            transport http {
+                dial_timeout 2s
+                response_header_timeout 10s
+            }
+        }
     }
 
     handle {
         root * /srv
         try_files {path} /index.html
         file_server
+    }
+
+    handle_errors {
+        @api path /api/*
+        handle @api {
+            import security_headers
+            header Cache-Control no-store
+            header Content-Type application/json
+            respond `{"detail":"Сервис временно недоступен"}` 503
+        }
     }
 }

@@ -1,10 +1,10 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import "@fontsource-variable/golos-text";
-import { formatDate, reference, submitApplication, useRegistry } from "./applications";
-import Icon from "./Icon";
-import Registry from "./Registry";
-import mark from "./mark.svg";
+import { submissionMessage, submitApplication } from "./api.js";
+import { Icon, Modal } from "./components/ui";
+import Registry, { Receipt, useRegistry } from "./components/Registry";
+import mark from "./assets/mark.svg";
 import "./styles.css";
 
 function Header({ onAbout }) {
@@ -17,6 +17,9 @@ function Header({ onAbout }) {
     window.addEventListener("hashchange", onHashChange);
     return () => window.removeEventListener("hashchange", onHashChange);
   }, []);
+
+  const section = ["#applications", "#help"].includes(hash) ? hash : "#top";
+  const current = href => section === href ? "location" : undefined;
 
   function closeMenu() {
     if (expanded) toggle.current.focus();
@@ -40,13 +43,12 @@ function Header({ onAbout }) {
           <Icon name={expanded ? "close" : "menu"} size={25}/>
         </button>
         <nav id="navigation" aria-label="Основная навигация" className={expanded ? "expanded" : ""}>
-          <a href="#top" onClick={closeMenu}
-            aria-current={hash !== "#applications" && hash !== "#help" ? "location" : undefined}>Главная</a>
-          <a href="#applications" onClick={closeMenu}
-            aria-current={hash === "#applications" ? "location" : undefined}>Заявления</a>
+          <a href="#top" aria-current={current("#top")} onClick={closeMenu}>Главная</a>
+          <a href="#applications" aria-current={current("#applications")} onClick={closeMenu}>Заявления</a>
           <button onClick={() => { closeMenu(); onAbout(); }} aria-haspopup="dialog">О министерстве</button>
-          <a className="help" href="#help" onClick={closeMenu}
-            aria-current={hash === "#help" ? "location" : undefined}><Icon name="help" size={20}/>Помощь</a>
+          <a className="help" href="#help" aria-current={current("#help")} onClick={closeMenu}>
+            <Icon name="help" size={20}/>Помощь
+          </a>
         </nav>
       </div>
     </header>
@@ -59,14 +61,31 @@ const facts = [
   ["file", "Документы", "Не требуются"],
 ];
 
-function Service({ onDetails, onSubmit, submitting, error }) {
+function Service({ onDetails, onSuccess }) {
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState("");
+
+  async function submit(event) {
+    event.preventDefault();
+    if (submitting) return;
+    setSubmitting(true);
+    setError("");
+    try {
+      onSuccess(await submitApplication());
+    } catch (requestError) {
+      setError(submissionMessage(requestError));
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
   return (
     <section className="service" id="service" aria-labelledby="title" tabIndex={-1}>
       <div className="hero">
         <div className="container intro">
           <h1 id="title">Получение ничего</h1>
           <p>Государственная услуга по предоставлению ничего физическим лицам в электронном виде</p>
-          <form onSubmit={onSubmit}>
+          <form onSubmit={submit} aria-busy={submitting}>
             <button type="submit" className="primary" aria-disabled={submitting} aria-haspopup="dialog">
               {submitting ? "Отправляем…" : "Подать заявление"}
             </button>
@@ -76,7 +95,9 @@ function Service({ onDetails, onSubmit, submitting, error }) {
           </form>
         </div>
       </div>
-      {error && <div role="alert" className="container notice"><Icon name="warning"/>{error}</div>}
+      {error && <div role="alert" className="container notice"><Icon name="warning"/>
+        <div>{error} <a href="#applications">К заявлениям</a></div>
+      </div>}
       <dl className="container panel facts">
         {facts.map(([icon, label, value]) => (
           <div key={icon}>
@@ -86,29 +107,6 @@ function Service({ onDetails, onSubmit, submitting, error }) {
         ))}
       </dl>
     </section>
-  );
-}
-
-function Modal({ title, icon, children, onClose }) {
-  const dialog = useRef(null);
-  // Close while the element is still mounted so the browser restores focus.
-  useLayoutEffect(() => {
-    const node = dialog.current;
-    node.showModal();
-    return () => node.close();
-  }, []);
-
-  return (
-    <dialog ref={dialog} aria-labelledby="modal-title" onCancel={onClose}
-      onClick={event => { if (event.target === dialog.current) onClose(); }}>
-      <div className="dialog-content">
-        <button aria-label="Закрыть" className="close" onClick={onClose}><Icon name="close"/></button>
-        {icon && <span className={icon === "check" ? "symbol success" : "symbol"}><Icon name={icon} size={30}/></span>}
-        <h2 id="modal-title">{title}</h2>
-        {children}
-        <button className="primary" onClick={onClose}>Понятно</button>
-      </div>
-    </dialog>
   );
 }
 
@@ -135,41 +133,16 @@ function Details({ view, onClose }) {
       </Modal>
     );
   }
-  const approved = view.status === "approved";
-  return (
-    <Modal title={approved ? "Заявление исполнено" : "Заявление подано"}
-      icon={approved ? "check" : "clock"} onClose={onClose}>
-      <p>{approved ? "Ничего предоставлено в полном объёме. Дополнительных действий не требуется." :
-        "Проверьте статус в разделе «Последние заявления»."}</p>
-      <dl className="receipt">
-        <div><dt>Услуга</dt><dd>Получение ничего</dd></div>
-        <div><dt>Номер заявления</dt><dd>{reference(view.id)}</dd></div>
-        <div><dt>Дата подачи</dt><dd>{formatDate(view.created_at)}</dd></div>
-      </dl>
-    </Modal>
-  );
+  return <Receipt application={view} onClose={onClose}/>;
 }
 
 function App() {
   const registry = useRegistry();
   const [view, setView] = useState(null);
-  const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState("");
 
-  async function submit(event) {
-    event.preventDefault();
-    if (submitting) return;
-    setSubmitting(true);
-    setError("");
-    try {
-      const result = await submitApplication();
-      setView(result);
-      registry.refresh();
-    } catch {
-      setError("Не удалось подтвердить отправку. Обновите список заявлений перед повторной подачей.");
-    } finally {
-      setSubmitting(false);
-    }
+  function showResult(result) {
+    setView(result);
+    registry.refresh();
   }
 
   return (
@@ -177,7 +150,7 @@ function App() {
       <a className="skip" href="#service">Перейти к услуге</a>
       <Header onAbout={() => setView("about")}/>
       <main>
-        <Service onSubmit={submit} error={error} submitting={submitting} onDetails={() => setView("service")}/>
+        <Service onDetails={() => setView("service")} onSuccess={showResult}/>
         <Registry {...registry} onOpen={setView}/>
       </main>
       <footer>
