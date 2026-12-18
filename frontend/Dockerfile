@@ -1,8 +1,8 @@
 FROM node:22-alpine AS builder
 
 WORKDIR /app
-COPY package.json package-lock.json* ./
-RUN npm install --no-audit --no-fund
+COPY package.json package-lock.json ./
+RUN npm ci --no-audit --no-fund
 COPY index.html ./
 COPY src ./src
 RUN npm run build
@@ -21,5 +21,4 @@ COPY --chown=${APP_UID}:${APP_GID} Caddyfile /etc/caddy/Caddyfile
 COPY --chown=${APP_UID}:${APP_GID} --from=builder /app/dist/ /srv/
 
 USER ${APP_UID}:${APP_GID}
-
 EXPOSE 80

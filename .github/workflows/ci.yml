@@ -1,0 +1,104 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  workflow_call:
+    inputs:
+      full:
+        description: Run integration tests and dependency audits
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: minnothing-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    name: Backend
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: backend
+    services:
+      postgres:
+        image: ${{ inputs.full && 'postgres:17-alpine' || '' }}
+        env:
+          POSTGRES_USER: minnothing
+          POSTGRES_PASSWORD: ci-only
+          POSTGRES_DB: minnothing_test
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U minnothing -d minnothing_test"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    steps:
+      - name: Check out source
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Set up Python and uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.15"
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
+      - name: Install locked Python dependencies
+        run: uv sync --locked --extra test --no-install-project
+      - name: Check formatting and lint Python
+        run: |
+          uv run --no-sync ruff format --check .
+          uv run --no-sync ruff check .
+      - name: Run fast backend tests
+        if: ${{ !inputs.full }}
+        run: uv run --no-sync pytest -q -m 'not integration'
+      - name: Run all backend tests with PostgreSQL
+        if: inputs.full
+        env:
+          TEST_DATABASE_URL: postgresql://minnothing:ci-only@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/minnothing_test
+        run: uv run --no-sync pytest -q
+      - name: Audit locked Python dependencies
+        if: inputs.full
+        run: |
+          uv export --quiet --locked --extra test --no-emit-project --output-file "$RUNNER_TEMP/minnothing-requirements.txt"
+          uvx --from pip-audit==2.10.1 pip-audit --disable-pip --require-hashes -r "$RUNNER_TEMP/minnothing-requirements.txt"
+
+  frontend:
+    name: Frontend
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - name: Check out source
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Set up Node.js
+        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install locked npm dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Lint JavaScript and JSX
+        run: npm run lint
+      - name: Run all frontend tests
+        run: npm test
+      - name: Audit npm dependencies
+        if: inputs.full
+        run: npm audit
